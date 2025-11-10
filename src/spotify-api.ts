@@ -16,10 +16,15 @@ export const spotify = {
   scope: "user-modify-playback-state user-read-playback-state",
 };
 
-export async function authorize() {
+export async function authorize(): Promise<string> {
   const tokenSet = await client.getTokens();
   if (tokenSet?.accessToken) {
-    return tokenSet;
+    if (tokenSet.refreshToken && tokenSet.isExpired()) {
+      const tokens = await refreshTokens(tokenSet.refreshToken);
+      await client.setTokens(tokens);
+      return tokens.access_token;
+    }
+    return tokenSet.accessToken;
   }
 
   const authRequest = await client.authorizationRequest({
@@ -29,14 +34,63 @@ export async function authorize() {
   });
 
   const { authorizationCode } = await client.authorize(authRequest);
+  const tokens = await fetchTokens(authRequest, authorizationCode);
+  await client.setTokens(tokens);
 
-  const tokens = await client.exchangeAuthorizationCode(authorizationCode, {
-    endpoint: "https://accounts.spotify.com/api/token",
-    clientId: clientId,
+  return tokens.access_token;
+}
+
+async function fetchTokens(authRequest: OAuth.AuthorizationRequest, authCode: string): Promise<OAuth.TokenResponse> {
+  const params = new URLSearchParams();
+  params.append("client_id", clientId);
+  params.append("code", authCode);
+  params.append("code_verifier", authRequest.codeVerifier);
+  params.append("grant_type", "authorization_code");
+  params.append("redirect_uri", authRequest.redirectURI);
+
+  const response = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: params.toString(),
   });
 
-  await client.setTokens(tokens);
-  return tokens;
+  if (!response.ok) {
+    const errorData = await response.text();
+    throw new Error(`Failed to fetch tokens: ${errorData}`);
+  }
+
+  const data = await response.json();
+  return {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_in: data.expires_in,
+    token_type: data.token_type,
+  };
+}
+
+async function refreshTokens(refreshToken: string): Promise<OAuth.TokenResponse> {
+  const params = new URLSearchParams();
+  params.append("client_id", clientId);
+  params.append("refresh_token", refreshToken);
+  params.append("grant_type", "refresh_token");
+
+  const response = await fetch("https://accounts.spotify.com/api/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: params.toString(),
+  });
+
+  if (!response.ok) {
+    throw new Error("Failed to refresh tokens");
+  }
+
+  const data = await response.json();
+  return {
+    access_token: data.access_token,
+    refresh_token: data.refresh_token,
+    expires_in: data.expires_in,
+    token_type: data.token_type,
+  };
 }
 
 export interface Track {

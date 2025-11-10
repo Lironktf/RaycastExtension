@@ -14,9 +14,9 @@ export default function Command() {
   useEffect(() => {
     async function getToken() {
       try {
-        const tokenSet = await authorize();
-        if (tokenSet?.accessToken) {
-          setAccessToken(tokenSet.accessToken);
+        const token = await authorize();
+        if (token) {
+          setAccessToken(token);
         } else {
           showToast({
             style: Toast.Style.Failure,
